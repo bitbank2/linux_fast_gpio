@@ -38,13 +38,19 @@ typedef struct tag_gpio_reg
 {
 uint32_t GPIO_CONFIG;       //0x0000 configuration register
 uint32_t GPIO_IN_OUT;       //0x0004 direction
+uint32_t GPIO_INTR_CONFIG;  //0x0008 interrupt configuration
+uint32_t GPIO_INTR_STATUS;  //0x000c interrupt status
 } PORT_REG;
+
+#define GPIO_OUT_OE_OFF  0x200080
 #define GPIO_OUT_SET_OFF 0x200040
 #define GPIO_OUT_CLR_OFF 0x200020
-#define GPIO_OUT_OE_OFF  0x2000c0
 /* GPIO TLMM: Direction */
 #define INPUT 0
 #define OUTPUT 1
+
+// My definition for Arduino compatibility
+#define INPUT_PULLUP 2
 
 /* GPIO TLMM: Pullup/Pulldown */
 #define GPIO_NO_PULL    0
@@ -83,7 +89,7 @@ void *gpio_map;
         perror("Failed to open /dev/mem, try running as root");
         exit(EXIT_FAILURE);
     }
-    gpio_map = mmap(NULL, GPIO_BLOCK_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, mem_fd, u32Bases[iChip]);
+    gpio_map = mmap(NULL, GPIO_BLOCK_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, mem_fd, u32Base);
     close(mem_fd);
     if (gpio_map == MAP_FAILED) {
         perror("mmap error");
@@ -97,25 +103,25 @@ void *gpio_map;
 void pinMode(uint8_t pin, int mode) {
 volatile PORT_REG *port;
 uint32_t val = 0;
-uint32_t pull, func, drvstr, enable, dir;
+uint32_t pull=GPIO_NO_PULL, func, drvstr=GPIO_2MA, enable, dir=0;
 
     if (pin > 122) return; // invalid
     port = (PORT_REG *)&pGPIOBase[pin * 0x1000];
-    func = 0; // generic GPIO
+    func = 0; // GPIO mode
     if (mode == OUTPUT) {
         pull = GPIO_NO_PULL;
         drvstr = GPIO_4MA;
-        enable = GPIO_ENABLE;
+        enable = 1; // output enable
         dir = GPIO_OUT;
     } else if (mode == INPUT) {
         pull = GPIO_NO_PULL;
         drvstr = GPIO_10MA;
-        enable = GPIO_ENABLE;
+        enable = 0;
         dir = GPIO_IN;
     } else if (mode == INPUT_PULLUP) {
         pull = GPIO_PULL_UP;
         drvstr = GPIO_10MA;
-        enable = GPIO_ENABLE;
+        enable = 0;
         dir = GPIO_IN;
     }
     val = pull;
@@ -128,15 +134,14 @@ uint32_t pull, func, drvstr, enable, dir;
 // Set a GPIO output pin to the given state
 //
 void digitalWrite(uint8_t pin, uint8_t data) {
+uint32_t val;
 volatile PORT_REG *port;
 
-    port = (PORT_REG *)pPorts[pin>>5];
-    pin &= 31;
-    if(data) {
-        port->SWPORTA_DR |= (1 << pin);
-    } else {
-        port->SWPORTA_DR &= ~(1 << pin);
-    }
+    if (pin > 122) return; // invalid
+    port = (PORT_REG *)&pGPIOBase[pin * 0x1000];
+    val = port->GPIO_IN_OUT & ~2; // bit 1 = current output state
+    val |= (data << 1);
+    port->GPIO_IN_OUT = val;
 } /* digitalWrite() */
 //
 // Read the current value from a GPIO pin
@@ -144,17 +149,16 @@ volatile PORT_REG *port;
 uint8_t digitalRead(uint8_t pin)
 {
 volatile PORT_REG *port;
-uint8_t data;
+uint32_t val;
 
-    port = (PORT_REG *)pPorts[pin>>5];
-    pin &= 31;
-    data = (port->SWPORTA_DR >> pin) & 1;
-    return data;
+    if (pin > 122) return 0; // invalid
+    port = (PORT_REG *)&pGPIOBase[pin * 0x1000];
+    return (port->GPIO_IN_OUT & 1); // Bit 0 = input value
 } /* digitalRead() */
 
 int main(int argc, char *argv[])
 {
-const uint8_t pin = 131; // pin 12 on the 40-pin header of the Rock Pi 4B+
+const uint8_t pin = 72; // green LED
 
 	initGPIO();
 	pinMode(pin, OUTPUT);
